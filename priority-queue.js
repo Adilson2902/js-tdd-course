@@ -18,9 +18,13 @@ class PriorityQueue {
       (a.priority === b.priority && a.order < b.order);
   }
 
-  enqueue(value, priority = 0) {
+  static #validate(value, priority) {
     if (value === undefined) throw new TypeError("O valor deve ser definido.");
     if (!Number.isFinite(priority)) throw new TypeError("A prioridade deve ser um número finito.");
+  }
+
+  enqueue(value, priority = 0) {
+    PriorityQueue.#validate(value,priority);
     const item = {value, priority, order: this.#nextOrder++};
     let index = this.size;
     this.#items.push(item);
@@ -55,6 +59,155 @@ class PriorityQueue {
     }
     this.#items[index] = tail;
     return first.value;
+  }
+  static from(entries) {
+    const queue = new PriorityQueue();
+    queue.enqueueAll(entries);
+    return queue;
+  }
+
+  // Valida o lote inteiro antes de alterar o heap.
+  enqueueAll(entries) {
+    const pending = [];
+    for (const entry of entries) {
+      if (!entry || typeof entry !== "object") throw new TypeError("Entrada inválida.");
+      const {value, priority = 0} = entry;
+      PriorityQueue.#validate(value, priority);
+      pending.push({value, priority});
+    }
+    for (const {value, priority} of pending) this.enqueue(value, priority);
+    return this.size;
+  }
+
+  clear() {
+    const count = this.size;
+    this.#items = [];
+    this.#nextOrder = 0;
+    return count;
+  }
+
+  // Consulta e remoção individual escolhem a primeira ocorrência a ser atendida.
+  #first(value) {
+    let best;
+    for (const item of this.#items) {
+      if (Object.is(item.value, value) && (!best || this.#before(item, best))) best = item;
+    }
+    return best;
+  }
+
+  has(value) {
+    return this.#items.some(x => Object.is(x.value, value));
+  }
+
+  count(value) {
+    return this.#items.reduce((n, x) => n + Number(Object.is(x.value, value)), 0);
+  }
+
+  priorityOf(value) {
+    return this.#first(value)?.priority;
+  }
+
+  peekEntry() {
+    if (this.size) {
+      const {value, priority} = this.#items[0];
+      return {value, priority};
+    }
+  }
+
+  dequeueEntry() {
+    const entry = this.peekEntry();
+    if (entry) this.dequeue();
+    return entry;
+  }
+
+  clone() {
+    const queue = new PriorityQueue();
+    queue.#items = this.#items.map(x => ({...x}));
+    queue.#nextOrder = this.#nextOrder;
+    return queue;
+  }
+
+  entries() {
+    const copy = this.clone();
+    const output = [];
+    while (copy.size) output.push(copy.dequeueEntry());
+    return output;
+  }
+
+  [Symbol.iterator]() {
+    return this.entries().map(x => x.value)[Symbol.iterator]();
+  }
+
+  static #limit(n) {
+    if (!Number.isSafeInteger(n) || n < 0) throw new RangeError("Use um limite inteiro não negativo.");
+  }
+
+  top(n) {
+    return this.clone().drain(n);
+  }
+
+  drain(n = this.size) {
+    PriorityQueue.#limit(n);
+    const result = [];
+    while (this.size && result.length < n) result.push(this.dequeue());
+    return result;
+  }
+
+  takeAtLeast(priority) {
+    PriorityQueue.#validate(null, priority);
+    const result = [];
+    while (this.size && this.#items[0].priority >= priority) result.push(this.dequeue());
+    return result;
+  }
+
+  // Usar a ordem de chegada, e não a posição interna do heap, preserva o FIFO
+  // inclusive quando uma mudança de prioridade cria um novo empate.
+  #arrival() {
+    return this.#items.slice().sort((a, b) => a.order - b.order);
+  }
+
+  #replace(items) {
+    this.clear();
+    this.enqueueAll(items);
+  }
+
+  remove(value) {
+    const first = this.#first(value);
+    if (!first) return false;
+    this.#replace(this.#arrival().filter(x => x !== first));
+    return true;
+  }
+
+  removeAll(value) {
+    const keep = this.#arrival().filter(x => !Object.is(x.value, value));
+    const count = this.size - keep.length;
+    if (count) this.#replace(keep);
+    return count;
+  }
+
+  changePriority(value, priority) {
+    PriorityQueue.#validate(value, priority);
+    const first = this.#first(value);
+    if (!first) return false;
+    this.#replace(this.#arrival().map(x => x === first ? {...x, priority} : x));
+    return true;
+  }
+
+  merge(other) {
+    if (!(other instanceof PriorityQueue)) throw new TypeError("Informe outra fila.");
+    return this.enqueueAll(other.#arrival());
+  }
+
+  filter(accept) {
+    if (typeof accept !== "function") throw new TypeError("Informe uma função.");
+    return PriorityQueue.from(this.#arrival().filter(x => accept(x.value, x.priority)));
+  }
+
+  map(transform) {
+    if (typeof transform !== "function") throw new TypeError("Informe uma função.");
+    return PriorityQueue.from(this.#arrival().map(({value, priority}) => ({
+      value: transform(value, priority), priority
+    })));
   }
 }
 
